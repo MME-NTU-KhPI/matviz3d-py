@@ -10,6 +10,14 @@ stressanalysiscontroller.cpp, all through hdf5wrapper.cpp)
     cubeSize          int    scalar    S
     numPoints         int    scalar    number of seed points / grains
     local_cs          float  [G, k]    per-grain orientation rows
+    algorithm         string scalar    e.g. Voronoi, Composite, Probability
+    solver            string scalar    fft | ansys
+    seed              int    scalar    RNG seed
+    iterations_total  int    scalar    total FFT iterations (stiffness mode)
+    geometry/                 group    structured geometry metadata & parameters
+        algorithm, seed, cubeSize, numPoints, points_mode, is_periodic, minkowski_p, ...
+        parameters_json       string   full parameters as serialized JSON
+        parameters_summary    string   human-readable parameter summary
     S_matrix          float  [6,6]     effective compliance      (stiffness/dataset mode)
     C_matrix          float  [6,6]     effective stiffness       (stiffness/dataset mode)
     P_matrix          float  [6,6]     nu_ij = -S_ij/S_jj        (stiffness/dataset mode)
@@ -30,8 +38,9 @@ stressanalysiscontroller.cpp, all through hdf5wrapper.cpp)
 
 from __future__ import annotations
 
+import json
 from enum import IntEnum
-import warnings
+from typing import Any
 import numpy as np
 import h5py
 
@@ -76,22 +85,43 @@ class MatViz3DResult:
             self._set_ids = keys
             for name in keys:
                 g = f[name]
+                geom = g.get("geometry") if "geometry" in g and isinstance(g["geometry"], h5py.Group) else None
                 self._sets.append({
-                    "cubeSize":  self._scalar(g, "cubeSize"),
-                    "numPoints": self._scalar(g, "numPoints"),
-                    "n_loadsteps": len([k for k in g.keys() if k.startswith("ls_")]),
+                    "cubeSize":      self._scalar(g, "cubeSize") or (self._scalar(geom, "cubeSize") if geom else None),
+                    "numPoints":     self._scalar(g, "numPoints") or (self._scalar(geom, "numPoints") if geom else None),
+                    "seed":          self._scalar(g, "seed") or (self._scalar(geom, "seed") if geom else None),
+                    "algorithm":     self._string(g, "algorithm") or (self._string(geom, "algorithm") if geom else None),
+                    "solver":        self._string(g, "solver") or (self._string(geom, "solver") if geom else None),
+                    "n_loadsteps":   len([k for k in g.keys() if k.startswith("ls_")]),
                     "has_stiffness": "C_matrix" in g,
+                    "has_voxels":    "voxels" in g,
                 })
         self._loaded = True
 
     @staticmethod
-    def _scalar(group, name):
-        if name not in group:
+    def _scalar(group, name: str) -> Any:
+        if group is None or name not in group:
             return None
         v = group[name][()]
         if isinstance(v, np.ndarray):
             v = v.reshape(-1)[0] if v.size else None
         return None if v is None else v.item() if hasattr(v, "item") else v
+
+    @staticmethod
+    def _string(group, name: str) -> str | None:
+        if group is None or name not in group:
+            return None
+        v = group[name][()]
+        if isinstance(v, bytes):
+            return v.decode("utf-8", errors="replace")
+        elif isinstance(v, str):
+            return v
+        elif isinstance(v, np.ndarray):
+            if v.dtype.kind in ("S", "U"):
+                return str(v.item()) if v.ndim == 0 else v.tobytes().decode("utf-8", errors="replace").rstrip("\x00")
+            elif v.dtype.kind in ("i", "u", "b"):
+                return bytes(v.astype(np.uint8)).decode("utf-8", errors="replace").rstrip("\x00")
+        return str(v)
 
     def _group_name(self, g: int) -> str:
         self._load()
@@ -99,7 +129,7 @@ class MatViz3DResult:
             raise IndexError(f"set g={g} does not exist (have {len(self._set_ids)})")
         return self._set_ids[g]
 
-    # -- counts ---------------------------------------------------------------
+    # -- counts & metadata ----------------------------------------------------
     @property
     def set_ids(self) -> list[str]:
         self._load(); return list(self._set_ids)
@@ -115,6 +145,84 @@ class MatViz3DResult:
 
     def num_points(self, g: int) -> int:
         self._load(); return self._sets[g]["numPoints"]
+
+    def algorithm(self, g: int) -> str | None:
+        self._load(); return self._sets[g]["algorithm"]
+
+    def solver(self, g: int) -> str | None:
+        self._load(); return self._sets[g]["solver"]
+
+    def seed(self, g: int) -> int | None:
+        self._load(); return self._sets[g]["seed"]
+
+    def iterations_total(self, g: int) -> int | None:
+        """Total FFT solver iterations in stiffness runs, or None."""
+        name = self._group_name(g)
+        with h5py.File(self.file_path, "r") as f:
+            return self._scalar(f[name], "iterations_total")
+
+    def has_voxels(self, g: int) -> bool:
+        self._load(); return self._sets[g]["has_voxels"]
+
+    # -- geometry metadata ----------------------------------------------------
+    def is_periodic(self, g: int) -> bool | None:
+        """True if periodic boundary conditions were set for generation."""
+        name = self._group_name(g)
+        with h5py.File(self.file_path, "r") as f:
+            geom = f[name].get("geometry")
+            if geom is None:
+                return None
+            val = self._scalar(geom, "is_periodic")
+            return bool(val) if val is not None else None
+
+    def minkowski_p(self, g: int) -> float | None:
+        """Minkowski exponent p (for Voronoi runs)."""
+        name = self._group_name(g)
+        with h5py.File(self.file_path, "r") as f:
+            geom = f[name].get("geometry")
+            if geom is None:
+                return None
+            val = self._scalar(geom, "minkowski_p")
+            return float(val) if val is not None else None
+
+    def parameters_summary(self, g: int) -> str | None:
+        """Human-readable parameter summary string written by MatViz3D."""
+        name = self._group_name(g)
+        with h5py.File(self.file_path, "r") as f:
+            geom = f[name].get("geometry")
+            return self._string(geom, "parameters_summary") if geom else None
+
+    def parameters_json(self, g: int) -> str | None:
+        """Raw parameters JSON string stored under /geometry/parameters_json."""
+        name = self._group_name(g)
+        with h5py.File(self.file_path, "r") as f:
+            geom = f[name].get("geometry")
+            return self._string(geom, "parameters_json") if geom else None
+
+    def geometry(self, g: int) -> dict:
+        """Parsed dictionary of generation metadata and parameters."""
+        raw_json = self.parameters_json(g)
+        if raw_json:
+            try:
+                parsed = json.loads(raw_json)
+                if isinstance(parsed, dict):
+                    return parsed
+            except Exception:
+                pass
+        name = self._group_name(g)
+        res = {}
+        with h5py.File(self.file_path, "r") as f:
+            geom = f[name].get("geometry")
+            if geom is not None:
+                for k in geom.keys():
+                    if k in ("parameters_json", "parameters_summary"):
+                        continue
+                    s = self._string(geom, k)
+                    if s is not None and not s.isdigit():
+                        res[k] = s
+                    else:
+                        res[k] = self._scalar(geom, k)
+        return res
 
     # -- microstructure -------------------------------------------------------
     def voxels(self, g: int) -> np.ndarray:

@@ -2,7 +2,7 @@
 Thin subprocess wrapper around the MatViz3D command-line interface.
 
 The option registry below is a 1:1 mirror of MatViz3D's `commandline_parser.cpp`
-(branch qml-development).  Keeping it in one place means:
+(branch qml-development). Keeping it in one place means:
 
   * unknown / removed flags are rejected in Python with a clear message,
     instead of the Qt app aborting on `Unknown option` deep inside `QCommandLineParser::process()`;
@@ -15,12 +15,12 @@ Typical use
 
     mv = MatViz3DLauncher("/path/to/MatViz3D")
 
-    # 1) generate a microstructure only
-    mv.run(GenParams(size=40, concentration=2.0, algorithm="Probability Algorithm"),
-           output="cube.hdf5")
+    # 1) generate a microstructure only (Voronoi, periodic, Cu)
+    mv.run(GenParams(size=40, points=50, algorithm="Voronoi", periodic=True, material="Cu"),
+           output="voronoi.hdf5")
 
     # 2) generate + full FFT dataset (300 Hill-sampled load cases)
-    mv.run(GenParams(size=40, concentration=2.0),
+    mv.run(GenParams(size=40, concentration=2.0, algorithm="Probability Algorithm"),
            StressParams(run=True, solver="fft", mode="dataset", num_rnd_loads=300),
            output="dataset.hdf5")
 
@@ -32,6 +32,7 @@ Typical use
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import subprocess
@@ -47,29 +48,45 @@ log = logging.getLogger("pymv3d")
 # name -> takes a value?  (False => bare boolean flag)
 # This is the *only* place that has to change when the C++ CLI changes.
 _VALUE_OPTIONS = {
-    # cube geometry
+    # cube geometry & nucleation
     "size", "points", "concentration", "seed", "np",
     # algorithm
-    "algorithm", "wave_coefficient",
+    "algorithm",
+    # voronoi tessellation & riemannian metric
+    "minkowski_p", "voronoi_metric_preset", "voronoi_metric",
+    "voronoi_mxx", "voronoi_myy", "voronoi_mzz",
+    "voronoi_mxy", "voronoi_myz", "voronoi_mxz",
+    # composite (fiber-reinforced RVE)
+    "composite_dim", "composite_packing", "fiber_volume_fraction", "fibers_per_row",
+    "fiber_aspect_ratio", "fiber_angle_scatter", "fiber_center_jitter",
+    "matrix_material", "fiber_material",
+    # probability cellular automaton
+    "prob_preset", "prob_matrix_mode",
     "halfaxis_a", "halfaxis_b", "halfaxis_c",
     "orientation_angle_a", "orientation_angle_b", "orientation_angle_c",
-    "ellipse_order",
-    # crystallographic texture
-    "texture", "lattice", "scatter",
+    "ellipse_order", "stefan_number",
+    "initial_nuclei", "wave_peak_fraction", "wave_end_fraction", "wave_coefficient",
+    # material & crystallographic texture
+    "material", "texture", "lattice", "scatter",
     # stress analysis
     "solver", "stress_mode", "eps", "num_rnd_loads", "working_directory",
     # output
     "output",
 }
-_FLAG_OPTIONS = {"autostart", "nogui", "run_stress_calc"}
+
+_FLAG_OPTIONS = {
+    "autostart", "nogui", "nologo", "no-logo", "animate",
+    "periodic", "fiber_allow_overlap", "wave_generation",
+    "run_stress_calc", "help-json", "json-help",
+}
+
 _KNOWN_OPTIONS = _VALUE_OPTIONS | _FLAG_OPTIONS
 
 # Flags the *old* launcher used that no longer exist in the parser.
 # Passing them would make the Qt app abort; we catch them early and explain.
 _REMOVED_OPTIONS = {
     "wave_spread": "removed from the CLI",
-    "initial_nuclei_count": "removed from the CLI",
-    "stefan_number": "removed from the CLI",
+    "initial_nuclei_count": "removed from the CLI; use --initial_nuclei instead",
     "hasProbParameters": "auto-derived now: it is set true automatically when any "
                          "halfaxis_* / orientation_angle_* option is given",
 }
@@ -77,16 +94,44 @@ _REMOVED_OPTIONS = {
 
 @dataclass
 class GenParams:
-    """Microstructure-generation options. Unset (None) fields are omitted from
-    the command line, so MatViz3D falls back to its own defaults."""
+    """Microstructure-generation options. Unset (None) fields and False boolean flags
+    are omitted from the command line, so MatViz3D falls back to its own defaults."""
     size: int
     points: Optional[int] = None            # mutually exclusive with concentration
     concentration: Optional[float] = None   # % of cube volume; wins over points
-    algorithm: str = "Probability Algorithm"
+    algorithm: Optional[str] = "Probability Algorithm"
     seed: Optional[int] = None              # omit -> MatViz3D seeds from time()
     np: Optional[int] = None                # threads; omit -> physical core count
+    periodic: bool = False                  # wrap grains/fibers across cell faces
+    animate: bool = False                   # step iteration by iteration
+    material: Optional[str] = None          # database material (e.g. Cu, Fe, Al, W)
 
-    wave_coefficient: Optional[float] = None
+    # Voronoi tessellation & Riemannian metric
+    minkowski_p: Optional[float] = None     # Lp metric exponent (default: 2.0)
+    voronoi_metric_preset: Optional[str] = None  # e.g. "Sphere (Circle)", "Columnar (Z-axis)", etc.
+    voronoi_metric: Optional[str | Sequence[float]] = None  # "mxx,myy,mzz[,mxy,myz,mxz]"
+    voronoi_mxx: Optional[float] = None
+    voronoi_myy: Optional[float] = None
+    voronoi_mzz: Optional[float] = None
+    voronoi_mxy: Optional[float] = None
+    voronoi_myz: Optional[float] = None
+    voronoi_mxz: Optional[float] = None
+
+    # Composite (fiber-reinforced RVE)
+    composite_dim: Optional[str] = None     # 1d | 2d | 3d
+    composite_packing: Optional[str] = None # square | hexagonal
+    fiber_volume_fraction: Optional[float] = None # target Vf in (0, 1)
+    fibers_per_row: Optional[int] = None
+    fiber_aspect_ratio: Optional[float] = None
+    fiber_angle_scatter: Optional[float] = None
+    fiber_center_jitter: Optional[float] = None
+    fiber_allow_overlap: bool = False
+    matrix_material: Optional[str] = None   # matrix constituent from DB (e.g. Epoxy)
+    fiber_material: Optional[str] = None    # fiber constituent from DB (e.g. C-fiber)
+
+    # Probability cellular automaton
+    prob_preset: Optional[str] = None       # shape preset
+    prob_matrix_mode: Optional[str] = None  # volume | surface
     halfaxis_a: Optional[float] = None
     halfaxis_b: Optional[float] = None
     halfaxis_c: Optional[float] = None
@@ -94,8 +139,14 @@ class GenParams:
     orientation_angle_b: Optional[float] = None
     orientation_angle_c: Optional[float] = None
     ellipse_order: Optional[float] = None
+    stefan_number: Optional[float] = None
+    wave_generation: bool = False
+    initial_nuclei: Optional[int] = None
+    wave_peak_fraction: Optional[float] = None
+    wave_end_fraction: Optional[float] = None
+    wave_coefficient: Optional[float] = None
 
-    # texture preset (fills the same Parameters::textureComponents as the editor)
+    # Crystallographic texture preset (fills Parameters::textureComponents)
     texture: Optional[str] = None    # random|extrusion|rolling|recrystallization|shear|scattered_cube
     lattice: Optional[str] = None    # fcc|bcc (needs texture)
     scatter: Optional[float] = None  # degrees (needs texture)
@@ -106,7 +157,14 @@ class GenParams:
             v = getattr(self, f.name)
             if v is None:
                 continue
-            args += [f"--{f.name}", str(v)]
+            if f.name in _FLAG_OPTIONS:
+                if v:
+                    args.append(f"--{f.name}")
+            else:
+                if isinstance(v, (list, tuple)):
+                    args += [f"--{f.name}", ",".join(str(x) for x in v)]
+                else:
+                    args += [f"--{f.name}", str(v)]
         return args
 
 
@@ -164,6 +222,7 @@ class MatViz3DLauncher:
         output: Optional[str] = None,
         nogui: bool = True,
         autostart: bool = True,
+        nologo: bool = True,
         extra: Optional[dict] = None,
         timeout: Optional[float] = None,
         stream: bool = True,
@@ -183,6 +242,8 @@ class MatViz3DLauncher:
             argv += ["--autostart"]
         if nogui:
             argv += ["--nogui"]
+        if nologo:
+            argv += ["--nologo"]
         if extra:
             argv += self._extra_to_cli(extra)
 
@@ -200,6 +261,19 @@ class MatViz3DLauncher:
         out = output or options.get("output")
         return self._exec(argv, out, timeout=timeout, stream=stream, check=check)
 
+    # -- schema / agent introspection ----------------------------------------
+    def get_help_json(self, *, timeout: Optional[float] = 10.0) -> dict:
+        """Run MatViz3D with --help-json and return the parsed JSON schema dict."""
+        argv = [self.exe_path, "--help-json"]
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        if proc.returncode != 0:
+            raise RuntimeError(f"Failed to get help-json (exit {proc.returncode}): {proc.stderr}")
+        stdout = proc.stdout.strip()
+        idx = stdout.find("{")
+        if idx != -1:
+            stdout = stdout[idx:]
+        return json.loads(stdout)
+
     # -- helpers --------------------------------------------------------------
     @staticmethod
     def _extra_to_cli(options: dict) -> list[str]:
@@ -209,7 +283,10 @@ class MatViz3DLauncher:
                 if val:
                     args.append(f"--{key}")
             else:
-                args += [f"--{key}", str(val)]
+                if isinstance(val, (list, tuple)):
+                    args += [f"--{key}", ",".join(str(x) for x in val)]
+                else:
+                    args += [f"--{key}", str(val)]
         return args
 
     @staticmethod
@@ -251,11 +328,9 @@ class MatViz3DLauncher:
             return RunResult(-1, None, list(argv), "".join(captured))
 
         res = RunResult(proc.returncode, output_file, list(argv), "".join(captured))
-        if proc.returncode != 0:
-            log.error("MatViz3D exited with code %s", proc.returncode)
         if check and not res.ok:
             raise RuntimeError(
-                f"MatViz3D run failed (rc={proc.returncode}, "
-                f"output_exists={output_file and os.path.exists(output_file)})"
+                f"MatViz3D failed with code {res.returncode}; output: {res.output_file}\n"
+                f"{res.stdout}"
             )
         return res

@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from pymv3d import MatViz3DResult, Col
 
@@ -15,6 +16,22 @@ def test_scalars_and_loadstep_counts(synthetic_hdf5):
     assert r.num_points(0) == synthetic_hdf5["n_grains"]
     assert r.n_loadsteps(0) == synthetic_hdf5["n_ls"]
     assert r.n_loadsteps(1) == 0             # stiffness-mode set has no ls_ groups
+
+
+def test_metadata_and_geometry(synthetic_hdf5):
+    r = MatViz3DResult(synthetic_hdf5["path"])
+    assert r.algorithm(0) == "Voronoi"
+    assert r.solver(0) == "fft"
+    assert r.solver(1) == "fft"
+    assert r.seed(0) == 42
+    assert r.is_periodic(0) is True
+    assert r.minkowski_p(0) == 2.0
+    assert "Voronoi" in r.parameters_summary(0)
+    geom = r.geometry(0)
+    assert isinstance(geom, dict)
+    assert geom.get("algorithm") == "Voronoi"
+    assert r.iterations_total(1) == 120
+    assert r.has_voxels(0) is True
 
 
 def test_microstructure_arrays(synthetic_hdf5):
@@ -67,6 +84,5 @@ def test_macro_response(synthetic_hdf5):
 
 def test_missing_set_raises(synthetic_hdf5):
     r = MatViz3DResult(synthetic_hdf5["path"])
-    import pytest
     with pytest.raises(IndexError):
         r.voxels(99)

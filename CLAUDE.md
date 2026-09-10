@@ -14,7 +14,7 @@ branch `qml-development`). It does two things and nothing else:
    (`subprocess`), for microstructure generation and stress/homogenization.
 2. **`reader.py`** — load MatViz3D's HDF5 output into NumPy: voxel grids,
    per-grain orientations, effective S/C/P tensors, per-voxel stress/strain
-   fields, and macro (applied-strain → avg-stress) response.
+   fields, and macro (applied-strain → avg-stress) response, plus geometry/run metadata.
 
 It is the CLI-wrapper half of the project's PIML data pipeline. It does **not**
 bind any C++ (no pybind11); the interchange format is HDF5 on disk. If in-loop,
@@ -52,29 +52,24 @@ changes, these must be updated in lockstep — there is no automatic sync.
    If a dataset name or a results column changes there, update `Col` and the
    accessor here.
 
-When you touch either, add/adjust a test in `tests/` and note the upstream commit
-you synced against.
+Synced against upstream commit `6243a40` / `7eecceb` (`qml-development`).
 
 ## MatViz3D CLI (current, qml-development)
 
-Generation: `--size`, `--points` **or** `--concentration` (%; wins over points),
-`--algorithm` (e.g. `"Probability Algorithm"`), `--seed`, `--np`,
-`--wave_coefficient`, `--halfaxis_a|b|c`, `--orientation_angle_a|b|c`,
-`--ellipse_order`.
-Texture: `--texture random|extrusion|rolling|recrystallization|shear|scattered_cube`,
-`--lattice fcc|bcc`, `--scatter <deg>` (last two need `--texture`).
-Stress: `--run_stress_calc`, `--solver ansys|fft`,
-`--stress_mode single|dataset|stiffness`, `--eps exx,eyy,ezz,exy,eyz,exz`
-(mode=single), `--num_rnd_loads`, `--working_directory`.
-Flow: `--autostart` (generate), `--nogui`, `--output <file>`.
+- **Execution / Control**: `--nogui`, `--autostart`, `--nologo` (`--no-logo`), `--animate`, `--np <threads>`, `--seed <uint>`, `--output <file>`, `--help-json`.
+- **Grid Geometry & Nucleation**: `--size <n>`, `--points <n>` **or** `--concentration <pct>`, `--algorithm Voronoi|Composite|Probability|Moore|Neumann|Radial|DLCA`, `--periodic`, `--material <name>`.
+- **Voronoi & Riemannian Metric**: `--minkowski_p <p>`, `--voronoi_metric_preset <preset>`, `--voronoi_metric <mxx,myy,mzz[,mxy,myz,mxz]>`, `--voronoi_mxx|myy|mzz|mxy|myz|mxz <val>`.
+- **Composite (Fiber RVE)**: `--composite_dim 1d|2d|3d`, `--composite_packing square|hexagonal`, `--fiber_volume_fraction <frac>`, `--fibers_per_row <n>`, `--fiber_aspect_ratio <ratio>`, `--fiber_angle_scatter <deg>`, `--fiber_center_jitter <val>`, `--fiber_allow_overlap`, `--matrix_material <name>`, `--fiber_material <name>`.
+- **Probability CA**: `--prob_preset <preset>`, `--prob_matrix_mode volume|surface`, `--halfaxis_a|b|c <val>`, `--orientation_angle_a|b|c <deg>`, `--ellipse_order <p>`, `--stefan_number <val>`, `--wave_generation`, `--initial_nuclei <count>`, `--wave_peak_fraction <frac>`, `--wave_end_fraction <frac>`, `--wave_coefficient <val>`.
+- **Texture**: `--texture random|extrusion|rolling|recrystallization|shear|scattered_cube`, `--lattice fcc|bcc`, `--scatter <deg>`.
+- **Stress**: `--run_stress_calc`, `--solver ansys|fft`, `--stress_mode single|dataset|stiffness`, `--eps exx,eyy,ezz,exy,eyz,exz`, `--num_rnd_loads <count>`, `--working_directory <dir>`.
 
 Gotchas baked into the wrapper:
-- `--hasProbParameters` no longer exists; it is derived true when any
-  `halfaxis_*`/`orientation_angle_*` is set. Do not pass it.
-- `--wave_spread`, `--initial_nuclei_count`, `--stefan_number` were dropped from
-  the CLI. If a future build reintroduces them, move them out of `_REMOVED_OPTIONS`
-  back into `_VALUE_OPTIONS`.
-- `stiffness` mode writes only the set-level tensors, **no `ls_` groups**.
+- `--hasProbParameters` is auto-derived when any `halfaxis_*` or `orientation_angle_*` is set. Do not pass it.
+- `--wave_spread` was removed from the CLI.
+- `--initial_nuclei_count` was renamed to `--initial_nuclei`.
+- `--stefan_number` has been re-introduced and is accepted.
+- `stiffness` mode writes tensors, solver metadata, and voxels/geometry when available.
 
 ## HDF5 schema (as written by the C++)
 
@@ -85,6 +80,14 @@ Gotchas baked into the wrapper:
     cubeSize          int   scalar      S
     numPoints         int   scalar      seed points / grains
     local_cs          float [G,k]       per-grain orientation rows
+    algorithm         string scalar     e.g. Voronoi, Composite, Probability
+    solver            string scalar     fft | ansys
+    seed              int   scalar      RNG seed
+    iterations_total  int   scalar      total FFT iterations (stiffness mode)
+    geometry/                   group   geometry configuration & parameters
+        algorithm, seed, cubeSize, numPoints, points_mode, is_periodic, minkowski_p, ...
+        parameters_json string          full parameters as serialized JSON
+        parameters_summary string       human-readable summary string
     S_matrix|C_matrix|P_matrix  float [6,6]  effective compliance/stiffness/nu
     Effective_Moduli  float [6]         1/S_ii
     ls_{k}/                     group    load step k = 1..num_loads
@@ -117,8 +120,8 @@ Interpretation notes for downstream work:
 
 - Sets addressed by 0-based position `g` (g=0 → HDF5 group `"1"`).
   `MatViz3DResult.set_ids` exposes the 1-based names.
-- Dataclass fields left `None` are omitted from the command line (→ C++ default).
-  Preserve this; do not emit `--opt None`.
+- Dataclass fields left `None` or boolean flags left `False` are omitted from the command line (→ C++ default).
+  Preserve this; do not emit `--opt None` or `--periodic False`.
 - Prose/code comments in English; the wider MatViz3D project mixes English and
   Ukrainian, code comments are English.
 - Reader opens the file per call (context-managed) and caches only small scalar
@@ -132,9 +135,10 @@ pytest
 ```
 
 `tests/conftest.py` fabricates a schema-accurate HDF5 (a `dataset`-mode set with
-`ls_` groups + tensors, and a `stiffness`-mode set with only tensors) plus a fake
-executable that echoes argv. No real MatViz3D binary is required. Any schema or
-CLI change should come with a matching test update.
+`ls_` groups + tensors + geometry subgroup, and a `stiffness`-mode set with only tensors)
+plus a cross-platform fake executable that echoes argv and simulates `--help-json`.
+No real MatViz3D binary is required. Any schema or CLI change should come with a
+matching test update.
 
 ## Non-goals
 
