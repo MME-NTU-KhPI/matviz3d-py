@@ -163,3 +163,46 @@ def test_get_help_json(fake_exe):
     schema = mv.get_help_json()
     assert isinstance(schema, dict)
     assert schema.get("application") == "MatViz3D"
+
+
+def test_fft_solver_options_argv(fake_exe, tmp_path):
+    mv = MatViz3DLauncher(fake_exe)
+    res = mv.run(
+        GenParams(size=24, points=100, algorithm="Voronoi", periodic=True, material="Cu"),
+        StressParams(run=True, mode="single", eps=[1e-3, 0, 0, 0, 0, 0],
+                     fft_scheme="cg", fft_tol=1e-6, fft_max_iter=500,
+                     fft_discretization="rotated", fft_void_eta=1e-6,
+                     fft_gpu=False, hill_space="full6d", no_fields=True),
+        output=str(tmp_path / "fft.hdf5"), stream=False,
+    )
+    a = " ".join(res.argv)
+    for frag in ("--fft_scheme cg", "--fft_tol 1e-06", "--fft_max_iter 500",
+                 "--fft_discretization rotated", "--fft_void_eta 1e-06",
+                 "--fft_gpu 0", "--hill_space full6d", "--no_fields"):
+        assert frag in a, frag
+
+
+def test_fft_options_omitted_by_default():
+    argv = StressParams(run=True, mode="stiffness").to_cli()
+    assert not any(t.startswith("--fft_") for t in argv)
+    assert "--no_fields" not in argv
+    assert StressParams(run=True, mode="stiffness", fft_gpu=True).to_cli()[-2:] == ["--fft_gpu", "1"]
+
+
+@pytest.mark.parametrize("opts", [
+    {"lattice_family": "gyroid_sheet", "cells_per_edge": 2, "relative_density": 0.3,
+     "remove_islands": True, "lattice_uniform_wall": True},
+    {"neighborhood": "Moore", "thin_layer": True, "layer_direction": "z"},
+    {"seed_method": "random", "seed-sigma": 0.3, "material_iso": "2.0,0.38"},
+    {"screenshot": "a.png", "dpi": 300, "cell_frame": True, "pdf_vector": True},
+    {"form_a": 0.5, "mycelium_mode": "mat", "foam_mode": "walls", "print_min_wall_mm": 0.8},
+])
+def test_current_cli_options_accepted(fake_exe, opts):
+    mv = MatViz3DLauncher(fake_exe)
+    res = mv.run_raw({"size": 10, **opts}, stream=False)
+    argv = res.argv
+    for k, v in opts.items():
+        assert f"--{k}" in argv
+        if v is True:   # bare flags carry no value
+            i = argv.index(f"--{k}")
+            assert i + 1 == len(argv) or argv[i + 1].startswith("--")

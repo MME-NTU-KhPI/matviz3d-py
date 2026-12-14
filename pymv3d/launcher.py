@@ -48,10 +48,15 @@ log = logging.getLogger("pymv3d")
 # name -> takes a value?  (False => bare boolean flag)
 # This is the *only* place that has to change when the C++ CLI changes.
 _VALUE_OPTIONS = {
+    # config & execution
+    "config", "seed", "np", "output", "csv", "select",
     # cube geometry & nucleation
-    "size", "points", "concentration", "seed", "np",
+    "size", "points", "concentration",
+    "seed-method", "seed_method", "seed-sigma", "seed_sigma",
     # algorithm
     "algorithm",
+    "neighborhood", "polycrystall_neighborhood",      # Polycrystall CA stencil
+    "layer-direction", "layer_direction",
     # voronoi tessellation & riemannian metric
     "minkowski_p", "voronoi_metric_preset", "voronoi_metric",
     "voronoi_mxx", "voronoi_myy", "voronoi_mzz",
@@ -66,18 +71,47 @@ _VALUE_OPTIONS = {
     "orientation_angle_a", "orientation_angle_b", "orientation_angle_c",
     "ellipse_order", "stefan_number",
     "initial_nuclei", "wave_peak_fraction", "wave_end_fraction", "wave_coefficient",
+    # lattice: family, density, imperfections
+    "lattice_family", "cells_per_edge", "relative_density",
+    "lattice_grading", "lattice_jitter", "lattice_smooth",
+    "lattice_union", "lattice_subtract", "lattice_subtract_size",
+    "lattice_metric_y", "lattice_metric_z", "lattice_cell_mm",
+    "spinodoid_theta_x", "spinodoid_theta_y", "spinodoid_theta_z",
+    "fourier_terms", "fourier_kmin", "fourier_kmax", "fourier_decay",
+    "fourier_file", "fourier_symmetry", "noise_smooth", "plate_hole",
+    "honeycomb_angle", "honeycomb_rib", "honeycomb_custom",
+    "assembly_struts", "assembly_plates", "assembly_shells", "assembly_holes",
+    "assembly_spread", "assembly_file",
+    "foam_mode", "foam_frame", "foam_bubbles", "foam_file",
+    "mycelium_mode", "mycelium_length", "mycelium_spores", "mycelium_unit",
+    "mycelium_angle", "mycelium_wiggle", "mycelium_fuse", "mycelium_taper",
+    "mycelium_binding", "mycelium_align", "mycelium_anchors", "mycelium_poor",
+    "mycelium_file",
+    "form_a", "form_b", "form_c",
+    # printability thresholds
+    "print_min_wall_mm", "print_max_overhang_deg", "print_max_thin_fraction",
+    "print_max_island_vox", "print_max_components", "print_max_unsupported_fraction",
+    "print_min_directions",
     # material & crystallographic texture
-    "material", "texture", "lattice", "scatter",
+    "material", "material_iso", "material_ti", "texture", "lattice", "scatter",
     # stress analysis
     "solver", "stress_mode", "eps", "num_rnd_loads", "working_directory",
-    # output
-    "output",
+    "hill_space", "local_criterion", "yield_stress", "yield_percentile",
+    "fft_scheme", "fft_tol", "fft_max_iter", "fft_discretization", "fft_void_eta",
+    "fft_gpu",                                         # 1 | 0, takes a value
+    # headless screenshot
+    "screenshot", "dpi", "background", "width_cm", "view_size", "outlines",
+    # GUI entry points
+    "browse", "neural",
 }
 
 _FLAG_OPTIONS = {
     "autostart", "nogui", "nologo", "no-logo", "animate",
     "periodic", "fiber_allow_overlap", "wave_generation",
     "run_stress_calc", "help-json", "json-help",
+    "lattice_uniform_wall", "remove_islands", "require_printable",
+    "no_fields", "cell_frame", "pdf_vector", "neural_compare",
+    "thin-layer", "thin_layer",                        # Polycrystall: seeds on one plane
 }
 
 _KNOWN_OPTIONS = _VALUE_OPTIONS | _FLAG_OPTIONS
@@ -177,6 +211,15 @@ class StressParams:
     eps: Optional[Sequence[float]] = None   # 6 comps for mode="single": exx,eyy,ezz,exy,eyz,exz
     num_rnd_loads: Optional[int] = None
     working_directory: Optional[str] = None
+    # FFT solver controls (None -> MatViz3D defaults)
+    fft_scheme: Optional[str] = None           # auto | basic | cg
+    fft_tol: Optional[float] = None            # convergence tolerance
+    fft_max_iter: Optional[int] = None         # CPU iteration cap
+    fft_discretization: Optional[str] = None   # auto | continuous | rotated
+    fft_void_eta: Optional[float] = None       # void stiffness / solid C11
+    fft_gpu: Optional[bool] = None             # True -> "1", False -> "0" (CPU)
+    hill_space: Optional[str] = None           # auto | deviatoric5d | full6d
+    no_fields: bool = False                    # skip per-voxel fields in HDF5
 
     def to_cli(self) -> list[str]:
         if not self.run:
@@ -190,6 +233,15 @@ class StressParams:
             args += ["--num_rnd_loads", str(self.num_rnd_loads)]
         if self.working_directory is not None:
             args += ["--working_directory", self.working_directory]
+        for name in ("fft_scheme", "fft_tol", "fft_max_iter", "fft_discretization",
+                     "fft_void_eta", "hill_space"):
+            v = getattr(self, name)
+            if v is not None:
+                args += [f"--{name}", str(v)]
+        if self.fft_gpu is not None:
+            args += ["--fft_gpu", "1" if self.fft_gpu else "0"]
+        if self.no_fields:
+            args.append("--no_fields")
         return args
 
 

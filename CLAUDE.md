@@ -52,7 +52,10 @@ changes, these must be updated in lockstep — there is no automatic sync.
    If a dataset name or a results column changes there, update `Col` and the
    accessor here.
 
-Synced against upstream commit `6243a40` / `7eecceb` (`qml-development`).
+Synced against upstream commit `5634b75` (`qml-development`, 2026-12-13): the registry
+holds every `parser.addOption(...)` of `setupParser` (138 value options, 20 bare flags,
+aliases included). `--help-json` of the binary lists the primary names only and marks
+`fft_gpu` / `honeycomb_custom` as `bool`, but both take a value (`1|0`, `true|false`).
 
 ## MatViz3D CLI (current, qml-development)
 
@@ -62,7 +65,9 @@ Synced against upstream commit `6243a40` / `7eecceb` (`qml-development`).
 - **Composite (Fiber RVE)**: `--composite_dim 1d|2d|3d`, `--composite_packing square|hexagonal`, `--fiber_volume_fraction <frac>`, `--fibers_per_row <n>`, `--fiber_aspect_ratio <ratio>`, `--fiber_angle_scatter <deg>`, `--fiber_center_jitter <val>`, `--fiber_allow_overlap`, `--matrix_material <name>`, `--fiber_material <name>`.
 - **Probability CA**: `--prob_preset <preset>`, `--prob_matrix_mode volume|surface`, `--halfaxis_a|b|c <val>`, `--orientation_angle_a|b|c <deg>`, `--ellipse_order <p>`, `--stefan_number <val>`, `--wave_generation`, `--initial_nuclei <count>`, `--wave_peak_fraction <frac>`, `--wave_end_fraction <frac>`, `--wave_coefficient <val>`.
 - **Texture**: `--texture random|extrusion|rolling|recrystallization|shear|scattered_cube`, `--lattice fcc|bcc`, `--scatter <deg>`.
-- **Stress**: `--run_stress_calc`, `--solver ansys|fft`, `--stress_mode single|dataset|stiffness`, `--eps exx,eyy,ezz,exy,eyz,exz`, `--num_rnd_loads <count>`, `--working_directory <dir>`.
+- **Stress**: `--run_stress_calc`, `--solver ansys|fft`, `--stress_mode single|dataset|stiffness`, `--eps exx,eyy,ezz,exy,eyz,exz` (tensor shear), `--num_rnd_loads <count>`, `--working_directory <dir>`, `--hill_space`, `--local_criterion`, `--yield_stress`, `--yield_percentile`, `--no_fields`.
+- **FFT solver** (fields of `StressParams`): `--fft_scheme auto|basic|cg`, `--fft_tol <tol>`, `--fft_max_iter <n>`, `--fft_discretization auto|continuous|rotated`, `--fft_void_eta <eta>`, `--fft_gpu 1|0`.
+- **Lattice, printability, screenshot, GUI entry points**: in the registry, passed through `extra=` / `run_raw` (no dataclass fields).
 
 Gotchas baked into the wrapper:
 - `--hasProbParameters` is auto-derived when any `halfaxis_*` or `orientation_angle_*` is set. Do not pass it.
