@@ -71,6 +71,7 @@ _VALUE_OPTIONS = {
     "orientation_angle_a", "orientation_angle_b", "orientation_angle_c",
     "ellipse_order", "stefan_number",
     "initial_nuclei", "wave_peak_fraction", "wave_end_fraction", "wave_coefficient",
+    "grain_smooth",                                    # cleanup after growth, Polycrystall too
     # lattice: family, density, imperfections
     "lattice_family", "cells_per_edge", "relative_density",
     "lattice_grading", "lattice_jitter", "lattice_smooth",
@@ -179,6 +180,10 @@ class GenParams:
     wave_peak_fraction: Optional[float] = None
     wave_end_fraction: Optional[float] = None
     wave_coefficient: Optional[float] = None
+
+    # Cleanup after growth (Probability, Polycrystall): majority passes 0..10, then only the
+    # largest part of every grain. Needs a MatViz3D build that has --grain_smooth.
+    grain_smooth: Optional[int] = None
 
     # Crystallographic texture preset (fills Parameters::textureComponents)
     texture: Optional[str] = None    # random|extrusion|rolling|recrystallization|shear|scattered_cube

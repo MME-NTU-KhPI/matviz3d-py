@@ -158,6 +158,15 @@ def test_wave_generation_argv(fake_exe, tmp_path):
     assert "--wave_coefficient 0.12" in argv
 
 
+def test_grain_smooth_argv(fake_exe, tmp_path):
+    mv = MatViz3DLauncher(fake_exe)
+    res = mv.run(GenParams(size=30, algorithm="Probability", grain_smooth=2),
+                 output=str(tmp_path / "smooth.hdf5"), stream=False)
+    assert "--grain_smooth 2" in " ".join(res.argv)
+    assert "--grain_smooth 0" in " ".join(GenParams(size=30, grain_smooth=0).to_cli())
+    assert "--grain_smooth" not in GenParams(size=30).to_cli()
+
+
 def test_get_help_json(fake_exe):
     mv = MatViz3DLauncher(fake_exe)
     schema = mv.get_help_json()
