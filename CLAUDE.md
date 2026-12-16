@@ -83,7 +83,7 @@ Gotchas baked into the wrapper:
 /{n}/                           group  one run, n = 1,2,3,... (1-based)
     voxels            int32 [S,S,S]     grain id per voxel
     cubeSize          int   scalar      S
-    numPoints         int   scalar      seed points / grains
+    numPoints         int   scalar      seed points (grains can be fewer, see geometry/numGrains)
     local_cs          float [G,k]       per-grain orientation rows
     algorithm         string scalar     e.g. Voronoi, Composite, Probability
     solver            string scalar     fft | ansys
@@ -91,6 +91,8 @@ Gotchas baked into the wrapper:
     iterations_total  int   scalar      total FFT iterations (stiffness mode)
     geometry/                   group   geometry configuration & parameters
         algorithm, seed, cubeSize, numPoints, points_mode, is_periodic, minkowski_p, ...
+        numGrains       int             grain ids present in voxels; files of older builds lack it:
+                                        count np.unique(voxels) > 0
         parameters_json string          full parameters as serialized JSON
         parameters_summary string       human-readable summary string
     S_matrix|C_matrix|P_matrix  float [6,6]  effective compliance/stiffness/nu
