@@ -215,3 +215,10 @@ def test_current_cli_options_accepted(fake_exe, opts):
         if v is True:   # bare flags carry no value
             i = argv.index(f"--{k}")
             assert i + 1 == len(argv) or argv[i + 1].startswith("--")
+
+
+def test_aspect_sigma_argv():
+    cli = GenParams(size=30, algorithm="Probability", aspect_sigma=0.3, aspect_kappa=0.0).to_cli()
+    assert cli[cli.index("--aspect_sigma") + 1] == "0.3"
+    assert float(cli[cli.index("--aspect_kappa") + 1]) == 0.0
+    assert "--aspect_sigma" not in GenParams(size=30).to_cli()

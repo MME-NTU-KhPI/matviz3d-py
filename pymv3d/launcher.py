@@ -72,6 +72,7 @@ _VALUE_OPTIONS = {
     "ellipse_order", "stefan_number",
     "initial_nuclei", "wave_peak_fraction", "wave_end_fraction", "wave_coefficient",
     "grain_smooth",                                    # cleanup after growth, Polycrystall too
+    "aspect_sigma", "aspect_kappa",                    # Probability: half-axis b of each grain
     # lattice: family, density, imperfections
     "lattice_family", "cells_per_edge", "relative_density",
     "lattice_grading", "lattice_jitter", "lattice_smooth",
@@ -184,6 +185,13 @@ class GenParams:
     # Cleanup after growth (Probability, Polycrystall): majority passes 0..10, then only the
     # largest part of every grain. Needs a MatViz3D build that has --grain_smooth.
     grain_smooth: Optional[int] = None
+
+    # Probability: a half-axis b of its own for every grain, b_g = b * exp(aspect_sigma * z_g), z_g ~ N(0, 1)
+    # per grain id (0..1.5, 0 = one kernel); aspect_kappa couples volume and elongation (0..4, default 1.5:
+    # volume about independent of b_g for b/a 1.3..2; 0: elongated grains grow smaller). Needs a MatViz3D
+    # build that has --aspect_sigma; HDF5 geometry/grain_aspect holds b_g/a per id.
+    aspect_sigma: Optional[float] = None
+    aspect_kappa: Optional[float] = None
 
     # Crystallographic texture preset (fills Parameters::textureComponents)
     texture: Optional[str] = None    # random|extrusion|rolling|recrystallization|shear|scattered_cube
